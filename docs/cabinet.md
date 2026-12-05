@@ -4,11 +4,36 @@ The cabinet at `/` shows your API keys, available models, usage and any current 
 
 ## Issue or revoke a key
 
-1. Select **Issue a key** and enter a label that identifies the client or device.
+1. Select **Issue a key** and enter a label that identifies the client or device. Under **Providers**, keep **Everything** or narrow the key with **Claude Code Only**, **Codex Only** or the per-provider checkboxes. Claude is reached through `POST /v1/messages` only, unless you also tick the option to reach it through OpenAI and Gemini formats.
 2. Copy the full key from the result. The key list later shows its prefix and activity dates.
 3. If a key is lost or compromised, revoke it from the cabinet and issue a new one. Use the replacement in the client.
 
 The fresh secret can be carried to **Connect** from the issue dialog. The UI holds it in memory for the handoff and clears it when the session changes.
+
+A live key's **Providers** button changes its scope later. A scope only narrows access: it never opens a model your policy does not allow.
+
+## Pool health
+
+**Pool** at `/pool` shows every pooled account. Each Claude or ChatGPT subscription has two bars, one for its 5-hour window and one for its weekly window. The faint fill is the window's total use and the bright fill is the part other users took. The line marks how far the owner lets other users go. Under each bar are those figures, your own use when the account is not yours, and when the window resets. Accounts whose vendor reports no quota (third-party API keys) show no bars, and no caps apply to them. Other people's accounts show only the owner's display name.
+
+An account's status is what a request of yours would get from it:
+
+- **Available**: it serves you.
+- **Your share used**: you reached its per-user cap.
+- **Owner only**: other users' share of a window is used up.
+- **Exhausted**: the vendor's window is full.
+- **Checking quota**: its use is being read. Until then it serves only its owner.
+- **No owner**: it serves nobody until an administrator assigns one.
+- **Fallback**: a paid account used only when no subscription account has room.
+
+Every account has an owner and serves its owner first. The administrator who adds an account owns it. On an account you own:
+
+- **Others, 5-hour window** (75% by default) caps what all other users together may take of each 5-hour window.
+- **Others, weekly window** (25% by default) caps what they may take of the week, so repeated 5-hour bursts cannot use up your week.
+- **Cap each other user** adds a per-user part of the 5-hour window.
+- **3rd-party fallback** marks a paid account that serves only when no subscription account has room.
+
+You may use your own account until the vendor's window is full. Administrators see these controls on every account, and an **Owner** list to assign or hand it on.
 
 ## Connect a client
 

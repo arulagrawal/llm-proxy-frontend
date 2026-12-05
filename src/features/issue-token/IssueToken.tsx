@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type MouseEvent } from "react";
 import { Link } from "react-router";
+import { ProviderPills } from "../../entities/token/ProviderPills";
+import { PROVIDER_PRESETS, reachesAnything, type TokenProvider } from "../../entities/token/providers";
 import { handOffFreshToken, tokensQuery, type FreshToken } from "../../entities/token/tokens";
 import { ApiError, client, unwrap } from "../../shared/api/client";
 import type { components } from "../../shared/api/schema";
@@ -31,6 +33,8 @@ function IssueTokenDialog({ onClose }: { onClose: () => void }) {
   const [label, setLabel] = useState("");
   // A key, not text: it is translated at render, so it follows a language switch.
   const [labelError, setLabelError] = useState<MessageKey | null>(null);
+  const [providers, setProviders] = useState<TokenProvider[]>([...PROVIDER_PRESETS.all]);
+  const [providersError, setProvidersError] = useState<MessageKey | null>(null);
   const [issued, setIssued] = useState<FreshToken | null>(null);
 
   const issue = useMutation({
@@ -43,13 +47,13 @@ function IssueTokenDialog({ onClose }: { onClose: () => void }) {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const trimmed = label.trim();
-    if (trimmed === "") {
-      setLabelError("issue.labelRequired");
-      return;
-    }
-    setLabelError(null);
+    const noLabel = trimmed === "";
+    const noProvider = !reachesAnything(providers);
+    setLabelError(noLabel ? "issue.labelRequired" : null);
+    setProvidersError(noProvider ? "providers.scope.required" : null);
+    if (noLabel || noProvider) return;
     issue.mutate(
-      { label: trimmed },
+      { label: trimmed, providers },
       {
         // The secret moves into this dialog's state and nowhere else.
         onSuccess: ({ token, secret }) => {
@@ -91,6 +95,7 @@ function IssueTokenDialog({ onClose }: { onClose: () => void }) {
   const refusal = issue.error instanceof ApiError && issue.error.field === "label" ? issue.error : null;
   const fieldError =
     refusal === null ? null : refusal.code === "invalid_input" ? t("issue.labelInvalid") : errorMessage(refusal);
+  const providersRefused = issue.error instanceof ApiError && issue.error.field === "providers";
   return (
     <Modal open onClose={onClose} title={t("issue.open")}>
       <form className={styles.form} onSubmit={submit} noValidate>
@@ -105,7 +110,23 @@ function IssueTokenDialog({ onClose }: { onClose: () => void }) {
           onChange={(event) => setLabel(event.target.value)}
           error={labelError !== null ? t(labelError) : fieldError}
         />
-        {issue.isError && fieldError === null && <p role="alert">{errorMessage(issue.error)}</p>}
+        <ProviderPills
+          value={providers}
+          onChange={(value) => {
+            setProviders(value);
+            setProvidersError(null);
+          }}
+          error={
+            providersError !== null
+              ? t(providersError)
+              : providersRefused
+                ? t("providers.scope.required")
+                : null
+          }
+        />
+        {issue.isError && fieldError === null && !providersRefused && (
+          <p role="alert">{errorMessage(issue.error)}</p>
+        )}
         <div className={styles.actions}>
           <Button onClick={onClose}>{t("ui.cancel")}</Button>
           <Button type="submit" variant="primary" busy={issue.isPending}>

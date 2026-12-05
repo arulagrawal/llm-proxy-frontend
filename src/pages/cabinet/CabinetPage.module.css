@@ -141,3 +141,11 @@
   color: var(--dim);
   font-size: 0.85rem;
 }
+
+/* A live key's buttons sit side by side and wrap on a narrow card. */
+.actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}

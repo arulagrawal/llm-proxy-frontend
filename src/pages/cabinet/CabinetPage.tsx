@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { useConfig } from "../../entities/config/config";
+import { useProviderSummary } from "../../entities/token/ProviderPills";
 import { tokensQuery, type Token } from "../../entities/token/tokens";
 import { PERIODS, usageQuery, usageSeries, type ModelUsage, type Period, type Usage } from "../../entities/usage/usage";
 import { IssueToken } from "../../features/issue-token/IssueToken";
 import { RevokeToken } from "../../features/revoke-token/RevokeToken";
+import { EditTokenProviders } from "../../features/token-providers/EditTokenProviders";
 import { NoModelAccessNotice } from "../../features/no-model-access/NoModelAccessNotice";
 import { useErrorMessage, useLang, useT, type MessageKey } from "../../shared/i18n";
 import { formatUSD } from "../../shared/lib/money";
@@ -36,6 +38,7 @@ function Tokens() {
   const [lang] = useLang();
   const errorMessage = useErrorMessage();
   const tokens = useQuery(tokensQuery);
+  const providerSummary = useProviderSummary();
   const listRef = useRef<HTMLDivElement>(null);
   // The date alone keeps the cell on one line; the exact moment is in the tooltip.
   const date = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
@@ -53,6 +56,16 @@ function Tokens() {
     { id: "label", header: t("tokens.label"), cell: (token) => <span className={styles.label}>{token.label}</span> },
     // The prefix is all the server keeps: shown whole, with nothing that suggests more.
     { id: "prefix", header: t("tokens.prefix"), mono: true, cell: (token) => <span className={styles.prefix}>{token.prefix}</span> },
+    {
+      id: "providers",
+      header: t("tokens.providers"),
+      cell: (token) => (
+        <span className={styles.date}>
+          {named("tokens.providers")}
+          {providerSummary(token.providers)}
+        </span>
+      ),
+    },
     {
       id: "created",
       header: t("tokens.created"),
@@ -93,6 +106,7 @@ function Tokens() {
       cell: (token) =>
         token.revokedAt == null ? (
           <span className={styles.actions}>
+            <EditTokenProviders token={token} />
             <RevokeToken token={token} returnFocus={listRef} />
           </span>
         ) : null,

@@ -155,7 +155,7 @@ describe("issuing a key", () => {
     await user.type(screen.getByLabelText(en["issue.label"]), "  workstation ");
     await user.click(screen.getByRole("button", { name: en["issue.submit"] }));
     const dialog = await screen.findByRole("dialog", { name: en["issue.issuedTitle"] });
-    expect(sent).toEqual({ label: "workstation" });
+    expect(sent).toEqual({ label: "workstation", providers: ["claude", "codex", "gemini", "third_party"] });
     return { ...app, user, dialog };
   }
 
@@ -515,5 +515,75 @@ describe("usage in dollars", () => {
 
     expect(await screen.findByRole("img", { name: en["usage.chartCost"] })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: en["usage.unit.usd"] })).toHaveAttribute("aria-pressed", "true");
+  });
+});
+
+describe("key providers", () => {
+  it("issues a Codex-only key from the preset", async () => {
+    const tokens: Schemas["Token"][] = [];
+    cabinet(tokens);
+    let sent: unknown;
+    server.use(
+      http.post("/api/me/tokens", async ({ request, response }) => {
+        sent = await request.json();
+        const token = fixtures.token({ label: "codex", providers: ["codex"] });
+        tokens.unshift(token);
+        return response(201).json({ token, secret: SECRET });
+      }),
+    );
+    renderApp("/");
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: en["issue.open"] }));
+    await user.type(screen.getByLabelText(en["issue.label"]), "codex");
+    const codexOnly = screen.getByRole("button", { name: en["providers.scope.preset.codex"] });
+    await user.click(codexOnly);
+    expect(codexOnly).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("checkbox", { name: en["providers.scope.class.claude"] })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: en["issue.submit"] }));
+
+    await screen.findByRole("dialog", { name: en["issue.issuedTitle"] });
+    expect(sent).toEqual({ label: "codex", providers: ["codex"] });
+  });
+
+  it("refuses a key that reaches no provider without asking the server", async () => {
+    cabinet([]);
+    renderApp("/");
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: en["issue.open"] }));
+    await user.type(screen.getByLabelText(en["issue.label"]), "nothing");
+    for (const provider of ["claude", "codex", "gemini", "third_party"] as const) {
+      await user.click(screen.getByRole("checkbox", { name: en[`providers.scope.class.${provider}`] }));
+    }
+    await user.click(screen.getByRole("button", { name: en["issue.submit"] }));
+
+    expect(await screen.findByText(en["providers.scope.required"])).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: en["issue.issuedTitle"] })).not.toBeInTheDocument();
+  });
+
+  it("lists each key's providers and narrows one to Claude Code", async () => {
+    const tokens = [fixtures.token({ label: "laptop" })];
+    cabinet(tokens);
+    let sent: unknown;
+    server.use(
+      http.patch("/api/me/tokens/{tokenId}/providers", async ({ request, response }) => {
+        sent = await request.json();
+        tokens[0] = { ...tokens[0]!, providers: ["claude"] };
+        return response(200).json(tokens[0]);
+      }),
+    );
+    renderApp("/");
+    const user = userEvent.setup();
+
+    expect(await screen.findByText(en["providers.scope.everything"])).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: fill(en["providers.scope.editLabel"], { label: "laptop" }) }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: en["providers.scope.preset.claudeCode"] }));
+    await user.click(within(dialog).getByRole("button", { name: en["providers.scope.save"] }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(sent).toEqual({ providers: ["claude"] });
+    expect(await screen.findByText(en["providers.scope.class.claude"])).toBeInTheDocument();
   });
 });

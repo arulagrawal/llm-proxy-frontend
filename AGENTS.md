@@ -10,8 +10,9 @@
 
 Web UI for **llm-proxy**, a self-hosted gateway that lets a team share Claude/ChatGPT subscriptions through personal API keys. This repo is the SPA only:
 
-- **Cabinet** (`/`): sign in (password or OIDC), issue/revoke API keys, usage charts (tokens, or USD when `/api/config` says `costsVisible`), allowed models, spend-limit windows (share spent; dollars only when costs are visible).
+- **Cabinet** (`/`): sign in (password or OIDC), issue/revoke API keys and set their provider scope, usage charts (tokens, or USD when `/api/config` says `costsVisible`), allowed models, spend-limit windows (share spent; dollars only when costs are visible).
 - **Connect** (`/connect`): config snippets for Claude Code, omp, curl.
+- **Pool** (`/pool`): 5-hour health of the shared subscription pool; contributors set each account's pool share and 3rd-party fallback flag.
 - **Admin** (`/admin/*`): users + access policies (`<provider>:<model-glob>`, e.g. `chatgpt:*`), provider accounts + sign-in wizard, gateway settings, whether users see their costs, prices, spend limits (defaults in settings, per-account mode and window resets on the user page).
 
 The backend (sibling repo `../backend`) owns the web API, the OpenAPI contract, and the docker compose files that deploy both. This repo is **public**: never write real hostnames, domains, IPs, realms, group names, or deployment paths into code, tests, comments, or fixtures. Use `example.com` and generic names.
@@ -45,7 +46,7 @@ Core mechanics:
 |---|---|
 | `src/app/` | Router, guards, `Layout`, query client, pre-paint script |
 | `src/pages/<screen>/` | `*Page.tsx` screens; `admin/{users,user,providers,settings}` plus shared `admin.module.css`, `ConfirmDialog`, `TemporaryPassword` |
-| `src/features/<kebab-name>/` | `issue-token`, `revoke-token`, `policy-editor`, `provider-login`, `preferences`, `session`, `no-model-access`, `spend-limits` |
+| `src/features/<kebab-name>/` | `issue-token`, `revoke-token`, `token-providers`, `pool-share`, `policy-editor`, `provider-login`, `preferences`, `session`, `no-model-access`, `spend-limits` |
 | `src/entities/<name>/` | `me.ts`, `tokens.ts`, `usage.ts`, `providers.ts`, `settings.ts`, ... (`queryOptions` + thin hooks) |
 | `src/shared/api/` | `client.ts` (hand-written), `schema.d.ts` (**generated**) |
 | `src/shared/i18n/` | `en.ts`, `ru.ts`, `i18n.tsx` (`useT`, `useErrorMessage`, `I18nProvider`) |

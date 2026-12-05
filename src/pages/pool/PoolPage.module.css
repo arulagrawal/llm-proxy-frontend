@@ -1,0 +1,94 @@
+.summary {
+  margin: 0 0 1rem;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.title {
+  overflow-wrap: anywhere;
+}
+
+.provider {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.85em;
+  color: var(--dim);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.dim {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--dim);
+}
+
+.window {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.windowName {
+  margin: 0.25rem 0 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+/* A quota window: total use dim, other users' part bright, their cap a line across it. */
+.bar {
+  position: relative;
+  display: block;
+  height: 0.75rem;
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.fill,
+.shared {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.fill {
+  background: var(--accent);
+  opacity: 0.35;
+}
+
+.shared {
+  background: var(--accent);
+}
+
+.cap {
+  position: absolute;
+  top: -0.25rem;
+  bottom: -0.25rem;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--fg);
+}
+
+.numbers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  margin: 0;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}

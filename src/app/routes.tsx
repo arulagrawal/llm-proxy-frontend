@@ -9,6 +9,7 @@ import { ConnectPage } from "../pages/connect/ConnectPage";
 import { LoginPage } from "../pages/login/LoginPage";
 import { NotFoundPage } from "../pages/not-found/NotFoundPage";
 import { PasswordPage } from "../pages/password/PasswordPage";
+import { PoolPage } from "../pages/pool/PoolPage";
 import { AdminGuard, SessionGuard } from "./guards";
 import { Layout } from "./Layout";
 
@@ -23,6 +24,7 @@ export const routes: RouteObject[] = [
           { index: true, element: <CabinetPage /> },
           { path: "password", element: <PasswordPage /> },
           { path: "connect", element: <ConnectPage /> },
+          { path: "pool", element: <PoolPage /> },
           {
             path: "admin",
             element: <AdminGuard />,

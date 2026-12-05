@@ -39,6 +39,7 @@ servers:
 tags:
   - name: auth
   - name: cabinet
+  - name: pool
   - name: admin-users
   - name: admin-providers
   - name: admin-settings
@@ -209,6 +210,91 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
           description: "`token_limit` — the account already holds 50 tokens that are not revoked; revoke one first."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/me/tokens/{tokenId}/providers:
+    patch:
+      tags: [cabinet]
+      operationId: scopeMyToken
+      description: >
+        Replaces the provider classes the key may reach. A scope only narrows the
+        caller's own policy; it never grants a model the policy does not allow.
+        Takes effect on the key's next proxied request.
+      parameters:
+        - $ref: "#/components/parameters/TokenId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TokenScopeRequest" }
+      responses:
+        "200":
+          description: Scoped.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Token" }
+        "404":
+          description: "`not_found` — also for a token owned by someone else."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "`token_revoked` — the token is revoked; a revoked key cannot be rescoped."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "`invalid_input` with `field: providers` — an unknown value, or no provider class."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/pool/quota:
+    get:
+      tags: [pool]
+      operationId: getPoolQuota
+      description: >
+        The pooled vendor accounts with their 5-hour and weekly use, the part of it other
+        users took, and the caps their owners set, for any signed-in user. An account the
+        caller neither owns nor administers is shown by its owner's display name only: no
+        account id, label or email.
+      responses:
+        "200":
+          description: The pool as the caller sees it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PoolOverview" }
+
+  /api/pool/accounts/{accountId}:
+    patch:
+      tags: [pool]
+      operationId: updatePoolAccount
+      description: >
+        Changes how an account is shared. Its owner may change the caps and `isFallback`;
+        an administrator may also reassign `ownerUserId`. Anyone else gets 404.
+      parameters: [{ $ref: "#/components/parameters/AccountId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PoolAccountUpdate" }
+      responses:
+        "200":
+          description: Updated; routing follows at once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PoolAccount" }
+        "404":
+          description: "`not_found` — no such account, or the caller may not change it."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: >
+            `invalid_input` — no field given (no `field`), or `field` `shared5hCapPct`,
+            `sharedWeeklyCapPct`, `perUser5hCapPct`, `clearPerUserCap` or `ownerUserId`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1043,7 +1129,6 @@ components:
 
     Token:
       type: object
-      required: [id, label, prefix, createdAt]
       properties:
         id: { type: string, format: uuid }
         label: { type: string }
@@ -1054,12 +1139,132 @@ components:
           format: date-time
           description: Null if the token was never used.
         revokedAt: { type: [string, "null"], format: date-time }
+        providers:
+          type: array
+          description: The provider classes the key reaches, in canonical order.
+          items: { $ref: "#/components/schemas/TokenProvider" }
+      required: [id, label, prefix, createdAt, providers]
+
+    TokenProvider:
+      type: string
+      enum: [claude, codex, gemini, third_party, claude_translated]
+      description: >
+        A provider class an API key may reach: `claude` (Claude subscriptions, on
+        `POST /v1/messages`), `codex` (ChatGPT/Codex), `gemini` (Google), `third_party`
+        (OpenAI-compatible and other providers). `claude_translated` is not a class: it
+        also lets the key reach Claude through OpenAI and Gemini request formats.
+
+    TokenScopeRequest:
+      type: object
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          minItems: 1
+          description: At least one provider class.
+          items: { $ref: "#/components/schemas/TokenProvider" }
 
     IssueTokenRequest:
       type: object
       required: [label]
       properties:
         label: { type: string, minLength: 1, maxLength: 64, description: "Printable text; control characters are refused." }
+        providers:
+          type: array
+          minItems: 1
+          description: The provider classes the key reaches. Omitted, every class but `claude_translated`.
+          items: { $ref: "#/components/schemas/TokenProvider" }
+
+    PoolStatus:
+      type: string
+      enum: [available, capped, owner-only, exhausted, pending, unassigned, fallback]
+      description: >
+        How the account stands for the caller. `available`: it serves them. `capped`: they
+        have used their per-user share of its 5-hour window. `owner-only`: other users'
+        5-hour or weekly share is used up, so only its owner may use it. `exhausted`: a
+        vendor window is full, so nobody may until it resets. `pending`: its quota is being
+        read; until then only its owner may use it. `unassigned`: it has no owner yet and
+        serves nobody. `fallback`: a paid third-party account used only when no
+        subscription account is left.
+
+    PoolWindow:
+      type: object
+      description: One quota window of an account. Shares are 0..1 of the window.
+      required: [known, used, shared, mine]
+      properties:
+        known: { type: boolean, description: Whether the vendor reported on the current window. }
+        used: { type: number, minimum: 0, maximum: 1, description: "Total use, the owner's and requests in flight included; 0 when not known." }
+        shared: { type: number, minimum: 0, maximum: 1, description: Use by everyone but the owner, requests in flight included. }
+        mine: { type: number, minimum: 0, maximum: 1, description: The caller's own use. }
+        resetAt: { type: [string, "null"], format: date-time }
+
+    PoolCaps:
+      type: object
+      description: How much of the account everyone but its owner may use, in percent of each window.
+      required: [shared5hCapPct, sharedWeeklyCapPct]
+      properties:
+        shared5hCapPct: { type: integer, minimum: 0, maximum: 100, description: All other users together, of the 5-hour window. }
+        sharedWeeklyCapPct: { type: integer, minimum: 0, maximum: 100, description: All other users together, of the weekly window. }
+        perUser5hCapPct:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 100
+          description: Each other user, of the 5-hour window; null when there is no per-user cap.
+
+    PoolAccount:
+      type: object
+      required: [key, provider, mine, manageable, caps, isFallback, metered, fiveHour, weekly, reportsWeekly, status, sessions]
+      properties:
+        key: { type: string, description: "Stable opaque identifier, for every viewer." }
+        id:
+          type: [string, "null"]
+          description: The account id, for `PATCH /api/pool/accounts/{accountId}`. Only when `manageable`.
+        provider: { type: string, description: Policy-facing provider name. }
+        label: { type: [string, "null"], description: Only when `manageable`. }
+        contributor: { type: [string, "null"], description: "The owner's display name; null while it has none." }
+        ownerUserId: { type: [string, "null"], format: uuid, description: Only for administrators. }
+        mine: { type: boolean, description: The caller owns this account. }
+        manageable: { type: boolean, description: The caller may change its settings. }
+        caps: { $ref: "#/components/schemas/PoolCaps" }
+        isFallback: { type: boolean }
+        metered: { type: boolean, description: "Whether the vendor reports quota windows; the caps apply only then." }
+        fiveHour: { $ref: "#/components/schemas/PoolWindow" }
+        weekly: { $ref: "#/components/schemas/PoolWindow" }
+        reportsWeekly: { type: boolean, description: Whether the vendor reports a weekly window for it. }
+        status: { $ref: "#/components/schemas/PoolStatus" }
+        sessions: { type: integer, minimum: 0, description: Live client sessions pinned to the account. }
+
+    PoolOverview:
+      type: object
+      required: [accounts, status, sessions, asOf]
+      properties:
+        accounts:
+          type: array
+          items: { $ref: "#/components/schemas/PoolAccount" }
+        status:
+          type: string
+          enum: [available, owner-only, exhausted]
+          description: >
+            What a new request of the caller gets, fallback accounts aside: `available` while
+            an account of another owner serves them, `owner-only` while only their own does.
+        sessions: { type: integer, minimum: 0, description: Live client sessions pinned, across every account. }
+        asOf: { type: string, format: date-time }
+
+    PoolAccountUpdate:
+      type: object
+      description: Each field present is changed; the rest is kept. At least one is required.
+      properties:
+        shared5hCapPct: { type: integer, minimum: 0, maximum: 100 }
+        sharedWeeklyCapPct: { type: integer, minimum: 0, maximum: 100 }
+        perUser5hCapPct: { type: integer, minimum: 0, maximum: 100 }
+        clearPerUserCap:
+          type: boolean
+          description: "`true` removes the per-user cap; not with `perUser5hCapPct`."
+        isFallback: { type: boolean }
+        ownerUserId:
+          type: string
+          format: uuid
+          description: Administrators only. Assigns the owner.
 
     IssuedToken:
       type: object

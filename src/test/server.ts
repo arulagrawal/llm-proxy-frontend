@@ -64,6 +64,7 @@ export const fixtures = {
     createdAt: "2026-09-01T09:00:00Z",
     lastUsedAt: "2026-09-20T15:30:00Z",
     revokedAt: null,
+    providers: ["claude", "codex", "gemini", "third_party"],
     ...overrides,
   }),
   /** Usage with no requests in the period. */
@@ -92,6 +93,33 @@ export const fixtures = {
     signIn: ["password"],
     lastSeenAt: "2026-09-22T08:00:00Z",
     createdAt: "2026-08-01T09:00:00Z",
+    ...overrides,
+  }),
+  /**
+   * A Claude account in the pool, 40% through its 5-hour window (others 30%,
+   * the viewer 10%) and 20% through its week; the viewer owns nothing.
+   */
+  poolAccount: (overrides: Partial<Schemas["PoolAccount"]> = {}): Schemas["PoolAccount"] => ({
+    key: "a1b2c3d4e5f6",
+    provider: "claude",
+    contributor: "Grace Example",
+    mine: false,
+    manageable: false,
+    caps: { shared5hCapPct: 75, sharedWeeklyCapPct: 25, perUser5hCapPct: null },
+    isFallback: false,
+    metered: true,
+    fiveHour: { known: true, used: 0.4, shared: 0.3, mine: 0.1, resetAt: "2026-09-22T14:00:00Z" },
+    weekly: { known: true, used: 0.2, shared: 0.1, mine: 0.05, resetAt: "2026-09-25T09:00:00Z" },
+    reportsWeekly: true,
+    status: "available",
+    sessions: 0,
+    ...overrides,
+  }),
+  poolOverview: (overrides: Partial<Schemas["PoolOverview"]> = {}): Schemas["PoolOverview"] => ({
+    accounts: [],
+    status: "available",
+    sessions: 0,
+    asOf: "2026-09-22T12:00:00Z",
     ...overrides,
   }),
   providerAccount: (overrides: Partial<Schemas["ProviderAccount"]> = {}): Schemas["ProviderAccount"] => ({

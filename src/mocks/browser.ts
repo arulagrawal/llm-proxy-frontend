@@ -12,8 +12,44 @@ const http = createOpenApiHttp<paths>({ baseUrl: location.origin });
 
 const HOUR = 3_600_000;
 const MODELS = ["claude-sonnet-5", "gpt-6", "gemini-3-pro"];
+const ALL_PROVIDERS: Schemas["TokenProvider"][] = ["claude", "codex", "gemini", "third_party"];
 
 let me: Schemas["Me"] | null = null;
+
+function poolStatus(account: Schemas["PoolAccount"]): Schemas["PoolStatus"] {
+  if (account.isFallback) return "fallback";
+  if (account.fiveHour.used >= 1 || account.weekly.used >= 1) return "exhausted";
+  if (account.mine) return "available";
+  if (account.fiveHour.shared >= account.caps.shared5hCapPct / 100) return "owner-only";
+  if (account.reportsWeekly && account.weekly.shared >= account.caps.sharedWeeklyCapPct / 100) return "owner-only";
+  return "available";
+}
+
+const poolWindow = (used: number, shared: number, mine: number, hours: number): Schemas["PoolWindow"] => ({
+  known: true,
+  used,
+  shared,
+  mine,
+  resetAt: new Date(Date.now() + hours * HOUR).toISOString(),
+});
+
+const unknownWindow: Schemas["PoolWindow"] = { known: false, used: 0, shared: 0, mine: 0, resetAt: null };
+
+// The dev pool: the signed-in mock user owns the first account.
+let poolAccounts: Schemas["PoolAccount"][] = [
+  { key: "6f1c2a9e0b3d", id: "claude-mine", label: "me@example.com", provider: "claude", contributor: "You",
+    mine: true, manageable: true, caps: { shared5hCapPct: 75, sharedWeeklyCapPct: 25, perUser5hCapPct: null },
+    isFallback: false, metered: true, fiveHour: poolWindow(0.82, 0.41, 0, 2.4), weekly: poolWindow(0.37, 0.12, 0, 80),
+    reportsWeekly: true, status: "available", sessions: 2 },
+  { key: "0d9e4b7a5c21", id: "codex-friend", label: "friend@example.com", provider: "chatgpt", contributor: "A Friend",
+    mine: false, manageable: false, caps: { shared5hCapPct: 60, sharedWeeklyCapPct: 25, perUser5hCapPct: 20 },
+    isFallback: false, metered: true, fiveHour: poolWindow(0.31, 0.18, 0.06, 0.7), weekly: poolWindow(0.22, 0.26, 0.04, 120),
+    reportsWeekly: true, status: "owner-only", sessions: 1 },
+  { key: "93ab1e07f4c8", id: "openrouter", label: "openrouter", provider: "openrouter", contributor: null,
+    mine: false, manageable: false, caps: { shared5hCapPct: 75, sharedWeeklyCapPct: 25, perUser5hCapPct: null },
+    isFallback: true, metered: false, fiveHour: unknownWindow, weekly: unknownWindow, reportsWeekly: false,
+    status: "fallback", sessions: 0 },
+];
 let tokens: Schemas["Token"][] = [
   {
     id: crypto.randomUUID(),
@@ -22,6 +58,7 @@ let tokens: Schemas["Token"][] = [
     createdAt: new Date(Date.now() - 20 * 24 * HOUR).toISOString(),
     lastUsedAt: new Date(Date.now() - 3 * HOUR).toISOString(),
     revokedAt: null,
+    providers: ["claude", "codex", "gemini", "third_party"],
   },
   {
     id: crypto.randomUUID(),
@@ -30,6 +67,7 @@ let tokens: Schemas["Token"][] = [
     createdAt: new Date(Date.now() - 2 * 24 * HOUR).toISOString(),
     lastUsedAt: null,
     revokedAt: null,
+    providers: ["claude", "codex", "gemini", "third_party"],
   },
   {
     id: crypto.randomUUID(),
@@ -38,6 +76,7 @@ let tokens: Schemas["Token"][] = [
     createdAt: new Date(Date.now() - 90 * 24 * HOUR).toISOString(),
     lastUsedAt: new Date(Date.now() - 40 * 24 * HOUR).toISOString(),
     revokedAt: new Date(Date.now() - 30 * 24 * HOUR).toISOString(),
+    providers: ["claude", "codex", "gemini", "third_party"],
   },
 ];
 
@@ -168,6 +207,7 @@ const userTokens = new Map<string, Schemas["Token"][]>(
             createdAt: ago(40 * 24 * HOUR),
             lastUsedAt: ago(9 * HOUR),
             revokedAt: null,
+            providers: ["claude", "codex", "gemini", "third_party"],
           },
         ]
       : [
@@ -178,6 +218,7 @@ const userTokens = new Map<string, Schemas["Token"][]>(
             createdAt: ago(20 * 24 * HOUR),
             lastUsedAt: user.lastSeenAt ?? null,
             revokedAt: null,
+            providers: ["claude", "codex", "gemini", "third_party"],
           },
         ],
   ]),
@@ -765,7 +806,7 @@ const handlers = [
     me === null ? response.untyped(unauthenticated()) : response(200).json(tokens),
   ),
   http.post("/api/me/tokens", async ({ request, response }) => {
-    const { label } = await request.json();
+    const { label, providers = ALL_PROVIDERS } = await request.json();
     const secret = `sk-${crypto.randomUUID().replaceAll("-", "")}`;
     const token: Schemas["Token"] = {
       id: crypto.randomUUID(),
@@ -774,9 +815,52 @@ const handlers = [
       createdAt: new Date().toISOString(),
       lastUsedAt: null,
       revokedAt: null,
+      providers,
     };
     tokens = [token, ...tokens];
     return response(201).json({ token, secret });
+  }),
+  http.patch("/api/me/tokens/{tokenId}/providers", async ({ params, request, response }) => {
+    const { providers } = await request.json();
+    const token = tokens.find((t) => t.id === params.tokenId);
+    if (token === undefined) return response.untyped(HttpResponse.json({ code: "not_found", message: "" }, { status: 404 }));
+    if (token.revokedAt != null) return response(409).json({ code: "token_revoked", message: "" });
+    const scoped = { ...token, providers };
+    tokens = tokens.map((t) => (t.id === scoped.id ? scoped : t));
+    return response(200).json(scoped);
+  }),
+  http.get("/api/pool/quota", ({ response }) =>
+    me === null
+      ? response.untyped(unauthenticated())
+      : response(200).json({
+          accounts: poolAccounts.map((a) => (a.mine || me?.role === "admin" ? a : { ...a, id: null, label: null })),
+          status: poolAccounts.some((a) => !a.mine && a.status === "available")
+            ? "available"
+            : poolAccounts.some((a) => a.mine && a.status === "available")
+              ? "owner-only"
+              : "exhausted",
+          sessions: poolAccounts.reduce((n, a) => n + a.sessions, 0),
+          asOf: new Date().toISOString(),
+        }),
+  ),
+  http.patch("/api/pool/accounts/{accountId}", async ({ params, request, response }) => {
+    const body = await request.json();
+    const account = poolAccounts.find((a) => a.id === params.accountId);
+    if (account === undefined) return response.untyped(HttpResponse.json({ code: "not_found", message: "" }, { status: 404 }));
+    const caps = {
+      shared5hCapPct: body.shared5hCapPct ?? account.caps.shared5hCapPct,
+      sharedWeeklyCapPct: body.sharedWeeklyCapPct ?? account.caps.sharedWeeklyCapPct,
+      perUser5hCapPct: body.clearPerUserCap === true ? null : (body.perUser5hCapPct ?? account.caps.perUser5hCapPct ?? null),
+    };
+    const updated: Schemas["PoolAccount"] = {
+      ...account,
+      caps,
+      isFallback: body.isFallback ?? account.isFallback,
+      ownerUserId: body.ownerUserId ?? account.ownerUserId ?? null,
+    };
+    updated.status = poolStatus(updated);
+    poolAccounts = poolAccounts.map((a) => (a.id === updated.id ? updated : a));
+    return response(200).json(updated);
   }),
   http.delete("/api/me/tokens/{tokenId}", ({ params }) => {
     tokens = tokens.map((t) => (t.id === params.tokenId ? { ...t, revokedAt: new Date().toISOString() } : t));
@@ -882,7 +966,7 @@ const handlers = [
     response(200).json(userTokens.get(params.userId) ?? []),
   ),
   http.post("/api/admin/users/{userId}/tokens", async ({ params, request, response }) => {
-    const { label } = await request.json();
+    const { label, providers = ALL_PROVIDERS } = await request.json();
     const secret = `sk-${crypto.randomUUID().replaceAll("-", "")}`;
     const token: Schemas["Token"] = {
       id: crypto.randomUUID(),
@@ -891,6 +975,7 @@ const handlers = [
       createdAt: new Date().toISOString(),
       lastUsedAt: null,
       revokedAt: null,
+      providers,
     };
     userTokens.set(params.userId, [token, ...(userTokens.get(params.userId) ?? [])]);
     return response(201).json({ token, secret });

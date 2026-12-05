@@ -137,6 +137,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/tokens/{tokenId}/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Replaces the provider classes the key may reach. A scope only narrows the caller's own policy; it never grants a model the policy does not allow. Takes effect on the key's next proxied request. */
+        patch: operations["scopeMyToken"];
+        trace?: never;
+    };
+    "/api/pool/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The pooled vendor accounts with their 5-hour and weekly use, the part of it other users took, and the caps their owners set, for any signed-in user. An account the caller neither owns nor administers is shown by its owner's display name only: no account id, label or email. */
+        get: operations["getPoolQuota"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pool/accounts/{accountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Changes how an account is shared. Its owner may change the caps and `isFallback`; an administrator may also reassign `ownerUserId`. Anyone else gets 404. */
+        patch: operations["updatePoolAccount"];
+        trace?: never;
+    };
     "/api/me/tokens/{tokenId}": {
         parameters: {
             query?: never;
@@ -695,10 +746,108 @@ export interface components {
             lastUsedAt?: string | null;
             /** Format: date-time */
             revokedAt?: string | null;
+            /** @description The provider classes the key reaches, in canonical order. */
+            providers: components["schemas"]["TokenProvider"][];
+        };
+        /**
+         * @description A provider class an API key may reach: `claude` (Claude subscriptions, on `POST /v1/messages`), `codex` (ChatGPT/Codex), `gemini` (Google), `third_party` (OpenAI-compatible and other providers). `claude_translated` is not a class: it also lets the key reach Claude through OpenAI and Gemini request formats.
+         * @enum {string}
+         */
+        TokenProvider: "claude" | "codex" | "gemini" | "third_party" | "claude_translated";
+        TokenScopeRequest: {
+            /** @description At least one provider class. */
+            providers: components["schemas"]["TokenProvider"][];
         };
         IssueTokenRequest: {
             /** @description Printable text; control characters are refused. */
             label: string;
+            /** @description The provider classes the key reaches. Omitted, every class but `claude_translated`. */
+            providers?: components["schemas"]["TokenProvider"][];
+        };
+        /**
+         * @description How the account stands for the caller. `available`: it serves them. `capped`: they have used their per-user share of its 5-hour window. `owner-only`: other users' 5-hour or weekly share is used up, so only its owner may use it. `exhausted`: a vendor window is full, so nobody may until it resets. `pending`: its quota is being read; until then only its owner may use it. `unassigned`: it has no owner yet and serves nobody. `fallback`: a paid third-party account used only when no subscription account is left.
+         * @enum {string}
+         */
+        PoolStatus: "available" | "capped" | "owner-only" | "exhausted" | "pending" | "unassigned" | "fallback";
+        /** @description One quota window of an account. Shares are 0..1 of the window. */
+        PoolWindow: {
+            /** @description Whether the vendor reported on the current window. */
+            known: boolean;
+            /** @description Total use, the owner's and requests in flight included; 0 when not known. */
+            used: number;
+            /** @description Use by everyone but the owner */
+            shared: number;
+            /** @description The caller's own use. */
+            mine: number;
+            /** Format: date-time */
+            resetAt?: string | null;
+        };
+        /** @description How much of the account everyone but its owner may use, in percent of each window. */
+        PoolCaps: {
+            /** @description All other users together */
+            shared5hCapPct: number;
+            /** @description All other users together */
+            sharedWeeklyCapPct: number;
+            /** @description Each other user, of the 5-hour window; null when there is no per-user cap. */
+            perUser5hCapPct?: number | null;
+        };
+        PoolAccount: {
+            /** @description Stable opaque identifier, for every viewer. */
+            key: string;
+            /** @description The account id, for `PATCH /api/pool/accounts/{accountId}`. Only when `manageable`. */
+            id?: string | null;
+            /** @description Policy-facing provider name. */
+            provider: string;
+            /** @description Only when `manageable`. */
+            label?: string | null;
+            /** @description The owner's display name; null while it has none. */
+            contributor?: string | null;
+            /**
+             * Format: uuid
+             * @description Only for administrators.
+             */
+            ownerUserId?: string | null;
+            /** @description The caller owns this account. */
+            mine: boolean;
+            /** @description The caller may change its settings. */
+            manageable: boolean;
+            caps: components["schemas"]["PoolCaps"];
+            isFallback: boolean;
+            /** @description Whether the vendor reports quota windows; the caps apply only then. */
+            metered: boolean;
+            fiveHour: components["schemas"]["PoolWindow"];
+            weekly: components["schemas"]["PoolWindow"];
+            /** @description Whether the vendor reports a weekly window for it. */
+            reportsWeekly: boolean;
+            status: components["schemas"]["PoolStatus"];
+            /** @description Live client sessions pinned to the account. */
+            sessions: number;
+        };
+        PoolOverview: {
+            accounts: components["schemas"]["PoolAccount"][];
+            /**
+             * @description What a new request of the caller gets, fallback accounts aside: `available` while an account of another owner serves them, `owner-only` while only their own does.
+             * @enum {string}
+             */
+            status: "available" | "owner-only" | "exhausted";
+            /** @description Live client sessions pinned */
+            sessions: number;
+            /** Format: date-time */
+            asOf: string;
+        };
+        /** @description Each field present is changed; the rest is kept. At least one is required. */
+        PoolAccountUpdate: {
+            shared5hCapPct?: number;
+            sharedWeeklyCapPct?: number;
+            perUser5hCapPct?: number;
+            /** @description `true` removes the per-user cap; not with `perUser5hCapPct`. */
+            clearPerUserCap?: boolean;
+            isFallback?: boolean;
+            /**
+             * Format: uuid
+             * @description Administrators only. Assigns the owner.
+             */
+            ownerUserId?: string;
         };
         IssuedToken: {
             token: components["schemas"]["Token"];
@@ -1507,6 +1656,124 @@ export interface operations {
                 };
             };
             /** @description `invalid_input` with `field: label` — empty, longer than 64 characters, or with control characters. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    scopeMyToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tokenId: components["parameters"]["TokenId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TokenScopeRequest"];
+            };
+        };
+        responses: {
+            /** @description Scoped. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Token"];
+                };
+            };
+            /** @description `not_found` — also for a token owned by someone else. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `token_revoked` — the token is revoked; a revoked key cannot be rescoped. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_input` with `field: providers` — an unknown value, or no provider class. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getPoolQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pool as the caller sees it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoolOverview"];
+                };
+            };
+        };
+    };
+    updatePoolAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A vendor account id. Not a UUID — the upstream credential identifier. */
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoolAccountUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated; routing follows at once. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoolAccount"];
+                };
+            };
+            /** @description `not_found` — no such account, or the caller may not change it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_input` — no field given (no `field`), or `field` `shared5hCapPct`, `sharedWeeklyCapPct`, `perUser5hCapPct`, `clearPerUserCap` or `ownerUserId`. */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -55,6 +55,9 @@ function SessionNav() {
           <NavLink to="/connect" className={link}>
             {t("nav.connect")}
           </NavLink>
+          <NavLink to="/pool" className={link}>
+            {t("nav.pool")}
+          </NavLink>
           {me.role === "admin" && (
             <NavLink to="/admin" className={link}>
               {t("nav.admin")}
