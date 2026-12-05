@@ -4,6 +4,21 @@ import { client, unwrap } from "../../shared/api/client";
 import type { components } from "../../shared/api/schema";
 
 export type Usage = components["schemas"]["Usage"];
+export type UsageSource = components["schemas"]["UsageSource"];
+
+/** Whose vendor account served the requests, in the order the backend lists them. */
+export const USAGE_SOURCES = ["own", "pool", "other"] as const satisfies readonly UsageSource[];
+
+/** What the cabinet narrows usage to: everything, or one source. */
+export type UsageFilter = "all" | UsageSource;
+
+/** The totals of one source (or of everything), as the backend summed them. */
+export function usageTotals(usage: Usage, filter: UsageFilter) {
+  if (filter === "all") return usage.totals;
+  return (
+    usage.totals.bySource?.find((entry) => entry.source === filter) ?? { requests: 0, tokensTotal: 0, cost: undefined }
+  );
+}
 
 export const PERIODS = ["24h", "7d", "30d"] as const;
 export type Period = (typeof PERIODS)[number];
@@ -46,7 +61,7 @@ export interface UsageSeries {
  * over every bucket of the period, a bucket without a point being zero rather
  * than a gap the line would jump across.
  */
-export function usageSeries(usage: Usage): UsageSeries {
+export function usageSeries(usage: Usage, filter: UsageFilter = "all"): UsageSeries {
   const step = usage.bucket === "hour" ? 3600 : 86_400;
   const from = Math.floor(Date.parse(usage.from) / 1000 / step) * step;
   const to = Date.parse(usage.to) / 1000;
@@ -56,6 +71,7 @@ export function usageSeries(usage: Usage): UsageSeries {
 
   const perModel = new Map<string, { usage: ModelUsage; tokensAt: Map<number, number>; costAt: Map<number, number> }>();
   for (const point of usage.points) {
+    if (filter !== "all" && point.source !== filter) continue;
     // Absent while costs are hidden from the caller: the cost series then stays at zero, unused.
     const cost = point.costUSD ?? 0;
     const x = Date.parse(point.at) / 1000;

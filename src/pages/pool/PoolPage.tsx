@@ -1,7 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { poolQuery, type PoolAccount, type PoolStatus, type PoolWindow } from "../../entities/pool/pool";
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  myAccountsQuery,
+  poolAccountName,
+  poolQuery,
+  type MyAccount,
+  type PoolAccount,
+  type PoolStatus,
+  type PoolWindow,
+} from "../../entities/pool/pool";
 import { quotaReset } from "../../entities/provider/quotaReset";
+import { MyAccountControls } from "../../features/my-account/MyAccountControls";
+import { AddOwnAccount } from "../../features/provider-login/ProviderLogin";
 import { ShareControl } from "../../features/pool-share/ShareControl";
 import { useErrorMessage, useLang, useT, type MessageKey } from "../../shared/i18n";
 import { fill } from "../../shared/lib/template";
@@ -43,7 +53,10 @@ export function PoolPage() {
   const t = useT();
   const errorMessage = useErrorMessage();
   const pool = useQuery(poolQuery);
+  const mine = useQuery(myAccountsQuery);
   const now = useNow();
+  // The caller's own accounts have their own section, with the controls.
+  const others = pool.data?.accounts.filter((account) => !account.mine) ?? [];
 
   return (
     <>
@@ -59,20 +72,69 @@ export function PoolPage() {
             {t(`pool.summary.${pool.data.status}`)}{" "}
             {fill(t("pool.sessions"), { n: pool.data.sessions })}
           </p>
-          {pool.data.accounts.length === 0 ? (
-            <EmptyState title={t("pool.empty")} />
-          ) : (
-            <ul className={styles.grid}>
-              {pool.data.accounts.map((account) => (
-                <li key={account.key}>
-                  <AccountCard account={account} now={now} />
-                </li>
-              ))}
-            </ul>
-          )}
+          <PinnedSessions accounts={pool.data.accounts} />
+
+          <section aria-labelledby="my-accounts-title" className={styles.section}>
+            <div className={styles.sectionHead}>
+              <h2 id="my-accounts-title">{t("myAccounts.title")}</h2>
+              <AddOwnAccount />
+            </div>
+            <p className={styles.dim}>{t("myAccounts.intro")}</p>
+            {mine.isPending ? (
+              <Spinner label={t("app.loading")} />
+            ) : mine.isError ? (
+              <p role="alert">{errorMessage(mine.error)}</p>
+            ) : mine.data.accounts.length === 0 ? (
+              <EmptyState title={t("myAccounts.empty")} />
+            ) : (
+              <ul className={styles.grid}>
+                {mine.data.accounts.map((account) => (
+                  <li key={account.id}>
+                    <MyAccountCard account={account} now={now} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section aria-labelledby="shared-accounts-title" className={styles.section}>
+            <h2 id="shared-accounts-title">{t("pool.shared.title")}</h2>
+            {others.length === 0 ? (
+              <EmptyState title={t("pool.empty")} />
+            ) : (
+              <ul className={styles.grid}>
+                {others.map((account) => (
+                  <li key={account.key}>
+                    <AccountCard account={account} now={now} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </>
       )}
     </>
+  );
+}
+
+/** Which accounts the caller's own sessions are pinned to right now. */
+function PinnedSessions({ accounts }: { accounts: PoolAccount[] }) {
+  const t = useT();
+  const pinned = accounts.filter((account) => account.mySessions > 0);
+  if (pinned.length === 0) return <p className={styles.dim}>{t("pool.noPinned")}</p>;
+  return (
+    <div className={styles.pinned}>
+      <h2 className={styles.pinnedTitle}>{t("pool.pinned.title")}</h2>
+      <ul className={styles.pinnedList}>
+        {pinned.map((account) => (
+          <li key={account.key}>
+            <span className={styles.provider}>{account.provider}</span>{" "}
+            <strong>{poolAccountName(account) ?? t("pool.unowned")}</strong>
+            {account.mine && <> · {t("pool.pinned.yours")}</>} · {fill(t("pool.pinned.sessions"), { n: account.mySessions })}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -132,9 +194,9 @@ function WindowBar({
   );
 }
 
-function AccountCard({ account, now }: { account: PoolAccount; now: number }) {
+function AccountCard({ account, now, footer }: { account: PoolAccount; now: number; footer?: ReactNode }) {
   const t = useT();
-  const title = account.label ?? account.contributor ?? t("pool.unowned");
+  const title = poolAccountName(account) ?? t("pool.unowned");
   return (
     <Card
       title={
@@ -145,6 +207,7 @@ function AccountCard({ account, now }: { account: PoolAccount; now: number }) {
       actions={<Badge tone={STATUS_TONES[account.status]}>{t(STATUS_KEYS[account.status])}</Badge>}
     >
       <div className={styles.body}>
+        {footer}
         {account.contributor != null && account.label != null && (
           <p className={styles.dim}>{fill(t("pool.contributor"), { name: account.contributor })}</p>
         )}
@@ -178,7 +241,12 @@ function AccountCard({ account, now }: { account: PoolAccount; now: number }) {
         ) : (
           <p className={styles.dim}>{t("pool.unmetered")}</p>
         )}
-        {account.sessions > 0 && <p className={styles.dim}>{fill(t("pool.sessions"), { n: account.sessions })}</p>}
+        {account.mySessions > 0 && (
+          <p className={styles.pinnedHere}>{fill(t("pool.pinned.here"), { n: account.mySessions })}</p>
+        )}
+        {account.sessions > account.mySessions && (
+          <p className={styles.dim}>{fill(t("pool.sessions"), { n: account.sessions - account.mySessions })}</p>
+        )}
         {account.manageable && account.id != null && (
           <ShareControl
             key={`${account.id}:${JSON.stringify(account.caps)}:${account.ownerUserId ?? ""}`}
@@ -187,5 +255,25 @@ function AccountCard({ account, now }: { account: PoolAccount; now: number }) {
         )}
       </div>
     </Card>
+  );
+}
+
+/** An account the caller owns: its pool standing, the vendor's state, and the controls to change it. */
+function MyAccountCard({ account, now }: { account: MyAccount; now: number }) {
+  const t = useT();
+  const name = account.label ?? account.email ?? account.provider;
+  const problem = account.status === "error" && account.lastError != null;
+  return (
+    <AccountCard
+      now={now}
+      account={{ ...account.pool, id: account.pool.id ?? account.id, label: account.pool.label ?? name }}
+      footer={
+        <>
+          <MyAccountControls account={account} name={name} />
+          {account.disabled && <p className={styles.dim}>{t("myAccounts.disabledHint")}</p>}
+          {problem && <p role="alert">{fill(t("myAccounts.error"), { error: account.lastError ?? "" })}</p>}
+        </>
+      }
+    />
   );
 }

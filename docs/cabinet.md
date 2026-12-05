@@ -16,6 +16,16 @@ A live key's **Providers** button changes its scope later. A scope only narrows 
 
 **Pool** at `/pool` shows every pooled account. Each Claude or ChatGPT subscription has two bars, one for its 5-hour window and one for its weekly window. The faint fill is the window's total use and the bright fill is the part other users took. The line marks how far the owner lets other users go. Under each bar are those figures, your own use when the account is not yours, and when the window resets. Accounts whose vendor reports no quota (third-party API keys) show no bars, and no caps apply to them. Other people's accounts show only the owner's display name.
 
+A box above the accounts names the account or accounts your own sessions are pinned to right now, with how many sessions each holds. The same count shows on that account's card as "Your sessions pinned here". The summary line's total counts everyone's sessions.
+
+The page has two lists. **My accounts** holds the subscriptions you own, disabled ones included. **Shared pool** holds everyone else's.
+
+### My accounts
+
+**Add your subscription** signs a Claude or ChatGPT subscription in under your name, with no administrator. Open the sign-in link in your own browser, sign in to the vendor, and paste the address you land on. If another user already added that subscription, it is refused (`account_exists`) and nothing is stored. Signing in again with your own refreshes its credentials. You can add several subscriptions. Proxy, routing priority and OpenAI-compatible providers stay with administrators.
+
+Each of your accounts shows its pool standing and the vendor's state, with a last error when the vendor reported one. The **Enabled** switch stops it from taking requests, yours or anyone else's, without deleting it. **Remove** deletes the account and its stored sign-in after a confirmation. The sharing caps below apply to each account. You can use the shared pool as well: your own accounts serve you first.
+
 An account's status is what a request of yours would get from it:
 
 - **Available**: it serves you.
@@ -47,6 +57,6 @@ A `401` calls for checking the key and its status. For a `403`, check whether yo
 
 ## Usage and limits
 
-Use the 24-hour, 7-day or 30-day view to see token consumption. If cost visibility is enabled, switch to USD to see estimated cost, input and output charges, cache charges, net savings and any unpriced tokens. The **Spend limits** card shows progress and reset timing when limits apply. See [spend limits](spend-limits.md).
+Use the 24-hour, 7-day or 30-day view to see token consumption. If cost visibility is enabled, switch to USD to see estimated cost, input and output charges, cache charges, net savings and any unpriced tokens. When both your own accounts and the pool served requests in the period, the card splits the totals into **My accounts** (an account you own), **Borrowed pool** (another user's account) and **Unowned** (no owner, or the account is gone), and a filter narrows the chart and table to one of them. The owner is the account's current owner, so a reassigned account moves its past usage with it. The **Spend limits** card shows progress and reset timing when limits apply. See [spend limits](spend-limits.md).
 
 Implementation references are the [cabinet](../src/pages/cabinet/CabinetPage.tsx), [connect page](../src/pages/connect/ConnectPage.tsx) and [snippet generator](../src/pages/connect/snippets.ts).

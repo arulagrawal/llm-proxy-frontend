@@ -3,7 +3,17 @@ import { useMemo, useRef, useState } from "react";
 import { useConfig } from "../../entities/config/config";
 import { useProviderSummary } from "../../entities/token/ProviderPills";
 import { tokensQuery, type Token } from "../../entities/token/tokens";
-import { PERIODS, usageQuery, usageSeries, type ModelUsage, type Period, type Usage } from "../../entities/usage/usage";
+import {
+  PERIODS,
+  USAGE_SOURCES,
+  usageQuery,
+  usageSeries,
+  usageTotals,
+  type ModelUsage,
+  type Period,
+  type Usage,
+  type UsageFilter,
+} from "../../entities/usage/usage";
 import { IssueToken } from "../../features/issue-token/IssueToken";
 import { RevokeToken } from "../../features/revoke-token/RevokeToken";
 import { EditTokenProviders } from "../../features/token-providers/EditTokenProviders";
@@ -185,13 +195,14 @@ function UsageBody({ period, unit }: { period: Period; unit: UsageUnit }) {
   const [lang] = useLang();
   const errorMessage = useErrorMessage();
   const usage = useQuery(usageQuery(period));
+  const [filter, setFilter] = useState<UsageFilter>("all");
   // Memoised: the chart rebuilds whenever its data or series change identity.
-  const series = useMemo(() => (usage.data === undefined ? null : usageSeries(usage.data)), [usage.data]);
+  const series = useMemo(() => (usage.data === undefined ? null : usageSeries(usage.data, filter)), [usage.data, filter]);
   const chartSeries = useMemo(() => series?.models.map((model) => ({ label: model.model })) ?? [], [series]);
 
   if (usage.isPending) return <Spinner label={t("app.loading")} />;
   if (usage.isError) return <p role="alert">{errorMessage(usage.error)}</p>;
-  if (series === null || series.models.length === 0) return <EmptyState title={t("usage.empty")} />;
+  if (series === null || (series.models.length === 0 && filter === "all")) return <EmptyState title={t("usage.empty")} />;
 
   const usd = unit === "usd";
   const number = new Intl.NumberFormat(lang);
@@ -203,26 +214,60 @@ function UsageBody({ period, unit }: { period: Period; unit: UsageUnit }) {
       ? { id: "cost", header: t("usage.cost"), align: "end", cell: (row) => money(row.costUSD) }
       : { id: "tokens", header: t("usage.tokens"), align: "end", cell: (row) => number.format(row.tokensTotal) },
   ];
+  const totals = usageTotals(usage.data, filter);
+  const split = usage.data.totals.bySource ?? [];
   return (
     <>
+      {/* Only worth a control once more than one source served the period. */}
+      {split.length > 1 && (
+        <div role="group" aria-label={t("usage.source.filter")} className={styles.periods}>
+          {(["all", ...USAGE_SOURCES] as const).map((value) => (
+            <Button
+              key={value}
+              aria-pressed={value === filter}
+              className={styles.period}
+              onClick={() => setFilter(value)}
+            >
+              {t(`usage.source.${value}`)}
+            </Button>
+          ))}
+        </div>
+      )}
+      {split.length > 0 && filter === "all" && (
+        <dl className={styles.totals} aria-label={t("usage.source.split")}>
+          {split.map((entry) => (
+            <div key={entry.source}>
+              <dt>{t(`usage.source.${entry.source}`)}</dt>
+              <dd>
+                {usd && entry.cost !== undefined ? money(entry.cost.totalUSD) : number.format(entry.tokensTotal)}
+                <span className={styles.dim}> · {number.format(entry.requests)} {t("usage.requests").toLowerCase()}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <dl className={styles.totals}>
         <div>
           <dt>{t("usage.requests")}</dt>
-          <dd>{number.format(usage.data.totals.requests)}</dd>
+          <dd>{number.format(totals.requests)}</dd>
         </div>
         <div>
           <dt>{t("usage.tokens")}</dt>
-          <dd>{number.format(usage.data.totals.tokensTotal)}</dd>
+          <dd>{number.format(totals.tokensTotal)}</dd>
         </div>
       </dl>
-      {usd && usage.data.totals.cost !== undefined && <CostSummary cost={usage.data.totals.cost} />}
+      {usd && totals.cost !== undefined && <CostSummary cost={totals.cost} />}
       <Chart
         label={t(usd ? "usage.chartCost" : "usage.chart")}
         data={usd ? series.cost : series.tokens}
         series={chartSeries}
         unit={usd ? "usd" : "number"}
       />
-      <Table label={t("usage.byModel")} columns={columns} rows={series.models} rowKey={(row) => row.model} />
+      {series.models.length === 0 ? (
+        <EmptyState title={t("usage.empty")} />
+      ) : (
+        <Table label={t("usage.byModel")} columns={columns} rows={series.models} rowKey={(row) => row.model} />
+      )}
     </>
   );
 }

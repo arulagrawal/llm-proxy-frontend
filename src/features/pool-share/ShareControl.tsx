@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
-import { DEFAULT_PER_USER_PCT, poolQuery, type PoolAccount } from "../../entities/pool/pool";
+import { DEFAULT_PER_USER_PCT, myAccountsQuery, poolQuery, type PoolAccount } from "../../entities/pool/pool";
 import { adminUsersQuery } from "../../entities/user/adminUsers";
 import { useMe } from "../../entities/user/me";
 import { client, unwrap } from "../../shared/api/client";
@@ -68,7 +68,9 @@ export function ShareControl({ account }: { account: PoolAccount & { id: string 
   const save = useMutation({
     mutationFn: (body: Update) =>
       unwrap(client.PATCH("/api/pool/accounts/{accountId}", { params: { path: { accountId: account.id } }, body })),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: poolQuery.queryKey }),
+    // An owner's own accounts carry their pool standing too ("My accounts").
+    onSettled: () =>
+      Promise.all([poolQuery, myAccountsQuery].map((query) => queryClient.invalidateQueries({ queryKey: query.queryKey }))),
   });
 
   const caps: Update = {};

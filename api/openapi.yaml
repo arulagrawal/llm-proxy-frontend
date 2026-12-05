@@ -267,6 +267,122 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PoolOverview" }
 
+  /api/me/accounts:
+    get:
+      tags: [pool]
+      operationId: listMyAccounts
+      summary: The subscription accounts the caller owns, disabled ones included.
+      responses:
+        "200":
+          description: Ordered by provider, then label.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyAccounts" }
+
+  /api/me/accounts/login/start:
+    post:
+      tags: [pool]
+      operationId: startMyAccountLogin
+      summary: Begin adding a Claude or Codex subscription as the caller's own account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProviderLoginStartRequest" }
+      responses:
+        "201":
+          description: >
+            A pending login. The caller opens `authURL` in their own browser, completes the
+            vendor sign-in, and pastes the URL they land on into `complete` before `expiresAt`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderLoginSession" }
+        "409":
+          description: "`login_busy` — too many vendor logins are pending; finish or abandon one and retry."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "`unsupported_provider`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/me/accounts/login/complete:
+    post:
+      tags: [pool]
+      operationId: completeMyAccountLogin
+      summary: Finish the sign-in; the account is added, owned by the caller, and joins the pool.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProviderLoginCompleteRequest" }
+      responses:
+        "201":
+          description: >
+            The account was added and is routable. Signing in again with a subscription the
+            caller already added refreshes its credentials.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderAccount" }
+        "409":
+          description: >
+            `account_exists` — another user already added this subscription. Nothing was
+            changed. (`login_busy` is not returned here.)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "410":
+          description: "`login_expired` — the session timed out or was already used."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "`login_failed` — the vendor rejected the callback."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/me/accounts/{accountId}:
+    patch:
+      tags: [pool]
+      operationId: updateMyAccount
+      summary: Enable or disable an account the caller owns.
+      parameters: [{ $ref: "#/components/parameters/AccountId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [disabled]
+              properties:
+                disabled: { type: boolean }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderAccount" }
+        "404":
+          description: "`not_found` — no such account, or the caller does not own it."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [pool]
+      operationId: removeMyAccount
+      summary: Remove an account the caller owns, from memory and from storage.
+      parameters: [{ $ref: "#/components/parameters/AccountId" }]
+      responses:
+        "204": { description: Removed. }
+        "404":
+          description: "`not_found` — no such account, or the caller does not own it."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /api/pool/accounts/{accountId}:
     patch:
       tags: [pool]
@@ -1213,7 +1329,7 @@ components:
 
     PoolAccount:
       type: object
-      required: [key, provider, mine, manageable, caps, isFallback, metered, fiveHour, weekly, reportsWeekly, status, sessions]
+      required: [key, provider, mine, manageable, caps, isFallback, metered, fiveHour, weekly, reportsWeekly, status, sessions, mySessions]
       properties:
         key: { type: string, description: "Stable opaque identifier, for every viewer." }
         id:
@@ -1233,6 +1349,30 @@ components:
         reportsWeekly: { type: boolean, description: Whether the vendor reports a weekly window for it. }
         status: { $ref: "#/components/schemas/PoolStatus" }
         sessions: { type: integer, minimum: 0, description: Live client sessions pinned to the account. }
+        mySessions: { type: integer, minimum: 0, description: "How many of the caller's own live sessions are pinned to the account: where their next requests go while it has room." }
+
+    MyAccount:
+      type: object
+      required: [id, provider, disabled, status, pool]
+      description: The vendor's side of an account the caller owns, with the pool's.
+      properties:
+        id: { type: string }
+        provider: { type: string, description: Policy-facing provider name. }
+        label: { type: [string, "null"] }
+        email: { type: [string, "null"] }
+        disabled: { type: boolean }
+        status: { type: string, examples: [active, error, disabled] }
+        lastError: { type: [string, "null"] }
+        lastRefreshedAt: { type: [string, "null"], format: date-time }
+        pool: { $ref: "#/components/schemas/PoolAccount" }
+
+    MyAccounts:
+      type: object
+      required: [accounts]
+      properties:
+        accounts:
+          type: array
+          items: { $ref: "#/components/schemas/MyAccount" }
 
     PoolOverview:
       type: object
@@ -1287,17 +1427,41 @@ components:
             requests: { type: integer, description: "Served model calls. Failed attempts, including ones the gateway retried on another account, are not counted. A request that also made a side call to another model (for example an image model behind a chat request) counts once per model served." }
             tokensTotal: { type: integer, description: "Every token spent, including tokens of failed or retried attempts." }
             cost: { $ref: "#/components/schemas/CostSummary" }
+            bySource:
+              type: array
+              description: >
+                The totals split by whose vendor account served the requests, in the order
+                `own`, `pool`, `other`; a source that served nothing is absent. `cost` is present
+                only while `Config.costsVisible` is true, as in `totals`.
+              items:
+                type: object
+                required: [source, requests, tokensTotal]
+                properties:
+                  source: { $ref: "#/components/schemas/UsageSource" }
+                  requests: { type: integer }
+                  tokensTotal: { type: integer }
+                  cost: { $ref: "#/components/schemas/CostSummary" }
         points:
           type: array
           items:
             type: object
-            required: [at, model, requests, tokensTotal]
+            required: [at, model, source, requests, tokensTotal]
             properties:
               at: { type: string, format: date-time, description: Start of the bucket. }
               model: { type: string }
+              source: { $ref: "#/components/schemas/UsageSource" }
               requests: { type: integer, description: "Served requests in this bucket, as in `totals.requests`." }
               tokensTotal: { type: integer }
               costUSD: { type: number, format: double, minimum: 0, description: "The priced part of this bucket's spend, as in `totals.cost.totalUSD`." }
+
+    UsageSource:
+      type: string
+      enum: [own, pool, other]
+      description: >
+        Whose vendor account served the requests, by the account's current owner: `own` is an
+        account the caller owns, `pool` one another user owns that the caller borrowed, `other`
+        no owned account (none served the request, or it has since been removed or has no
+        owner). A point exists per bucket, model and source.
 
     CostSummary:
       type: object

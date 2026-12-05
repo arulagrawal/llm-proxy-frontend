@@ -64,6 +64,7 @@ describe("pool health", () => {
     server.use(
       http.get("/api/me", ({ response }) => response(200).json(fixtures.me())),
       http.get("/api/pool/quota", ({ response }) => response(200).json(fixtures.poolOverview({ accounts: [account] }))),
+      http.get("/api/me/accounts", ({ response }) => response(200).json({ accounts: [fixtures.myAccount(account)] })),
       http.patch("/api/pool/accounts/{accountId}", async ({ params, request, response }) => {
         expect(params.accountId).toBe("claude-mine");
         const body = await request.json();
@@ -148,6 +149,7 @@ describe("pool health", () => {
     const account = fixtures.poolAccount({ id: "claude-mine", label: "mine", mine: true, manageable: true });
     pool(fixtures.poolOverview({ accounts: [account] }));
     server.use(
+      http.get("/api/me/accounts", ({ response }) => response(200).json({ accounts: [fixtures.myAccount(account)] })),
       http.patch("/api/pool/accounts/{accountId}", ({ response }) =>
         response.untyped(errorResponse(404, { code: "not_found", message: "private detail" })),
       ),
@@ -168,5 +170,110 @@ describe("pool health", () => {
     const nav = await screen.findByRole("navigation", { name: en["nav.label"] });
     expect(within(nav).getByRole("link", { name: en["nav.pool"] })).toHaveAttribute("href", "/pool");
     expect(await screen.findByText(en["pool.empty"])).toBeInTheDocument();
+  });
+
+  it("names the account the viewer's sessions are pinned to", async () => {
+    pool(
+      fixtures.poolOverview({
+        sessions: 3,
+        accounts: [
+          fixtures.poolAccount({ key: "a", contributor: "Ada", sessions: 2, mySessions: 1 }),
+          fixtures.poolAccount({ key: "b", contributor: "Grace Example", sessions: 1, mySessions: 0 }),
+        ],
+      }),
+    );
+    renderApp("/pool");
+
+    const pinned = (await screen.findByText(en["pool.pinned.title"])).parentElement as HTMLElement;
+    expect(within(pinned).getByText("Ada")).toBeInTheDocument();
+    expect(within(pinned).queryByText("Grace Example")).not.toBeInTheDocument();
+    expect(screen.getByText(fill(en["pool.pinned.here"], { n: 1 }))).toBeInTheDocument();
+  });
+
+  it("says so when none of the viewer's sessions is pinned", async () => {
+    pool(fixtures.poolOverview({ accounts: [fixtures.poolAccount()] }));
+    renderApp("/pool");
+    expect(await screen.findByText(en["pool.noPinned"])).toBeInTheDocument();
+  });
+});
+
+describe("my accounts", () => {
+  it("lists the viewer's accounts, disabled ones too, apart from the shared pool", async () => {
+    const mine = fixtures.poolAccount({ key: "m", id: "claude-mine", label: "mine@example.com", mine: true, manageable: true });
+    pool(fixtures.poolOverview({ accounts: [mine, fixtures.poolAccount({ key: "o", contributor: "Ada" })] }));
+    server.use(
+      http.get("/api/me/accounts", ({ response }) =>
+        response(200).json({
+          accounts: [
+            fixtures.myAccount(mine),
+            fixtures.myAccount(
+              fixtures.poolAccount({ key: "d", id: "claude-off", label: "off@example.com", mine: true, manageable: true }),
+              { id: "claude-off", disabled: true, status: "disabled" },
+            ),
+          ],
+        }),
+      ),
+    );
+    renderApp("/pool");
+
+    const section = (await screen.findByRole("heading", { name: en["myAccounts.title"] })).closest("section") as HTMLElement;
+    expect(await within(section).findByText("mine@example.com")).toBeInTheDocument();
+    expect(within(section).getByText("off@example.com")).toBeInTheDocument();
+    expect(within(section).getByText(en["myAccounts.disabledHint"])).toBeInTheDocument();
+    const shared = screen.getByRole("heading", { name: en["pool.shared.title"] }).closest("section") as HTMLElement;
+    expect(within(shared).getByText("Ada", { exact: false })).toBeInTheDocument();
+    expect(within(shared).queryByText("mine@example.com")).not.toBeInTheDocument();
+  });
+
+  it("disables an account and removes it after a confirmation", async () => {
+    const mine = fixtures.poolAccount({ key: "m", id: "claude-mine", label: "mine@example.com", mine: true, manageable: true });
+    pool(fixtures.poolOverview({ accounts: [mine] }));
+    const patches: unknown[] = [];
+    let removed = false;
+    server.use(
+      http.get("/api/me/accounts", ({ response }) =>
+        response(200).json({ accounts: removed ? [] : [fixtures.myAccount(mine)] }),
+      ),
+      http.patch("/api/me/accounts/{accountId}", async ({ request, response }) => {
+        patches.push(await request.json());
+        return response(200).json(fixtures.providerAccount({ id: "claude-mine", disabled: true }));
+      }),
+      http.delete("/api/me/accounts/{accountId}", () => {
+        removed = true;
+        return new Response(null, { status: 204 });
+      }),
+    );
+    renderApp("/pool");
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("switch", { name: en["myAccounts.enabled"] }));
+    await waitFor(() => expect(patches).toEqual([{ disabled: true }]));
+
+    await user.click(screen.getByRole("button", { name: fill(en["myAccounts.removeLabel"], { name: "mine@example.com" }) }));
+    await user.click(await screen.findByRole("button", { name: en["myAccounts.removeConfirm"] }));
+    expect(await screen.findByText(en["myAccounts.empty"])).toBeInTheDocument();
+  });
+
+  it("adds a subscription through the sign-in wizard and refuses one another user holds", async () => {
+    pool(fixtures.poolOverview());
+    server.use(
+      http.post("/api/me/accounts/login/start", ({ response }) =>
+        response(201).json({ sessionId: "s1", authURL: "https://auth.example.com/x", expiresAt: new Date(Date.now() + 600_000).toISOString() }),
+      ),
+      http.post("/api/me/accounts/login/complete", ({ response }) =>
+        response.untyped(errorResponse(409, { code: "account_exists", message: "taken" })),
+      ),
+    );
+    renderApp("/pool");
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: en["providerLogin.openOwn"] }));
+    // The OpenAI-compatible choice is an administrator's.
+    expect(screen.queryByRole("option", { name: en["providerLogin.compat"] })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: en["providerLogin.getLink"] }));
+    await user.click(await screen.findByRole("button", { name: en["providerLogin.next"] }));
+    await user.type(screen.getByLabelText(en["providerLogin.callback"]), "http://localhost/cb?code=x");
+    await user.click(screen.getByRole("button", { name: en["providerLogin.complete"] }));
+    expect(await screen.findByText(en["error.account_exists"])).toBeInTheDocument();
   });
 });

@@ -23,3 +23,17 @@ export const poolQuery = queryOptions({
   queryFn: ({ signal }) => unwrap(client.GET("/api/pool/quota", { signal })),
   refetchInterval: 60_000,
 });
+
+export type MyAccount = components["schemas"]["MyAccount"];
+
+/** The label a pool account is shown under: what its owner named it, else who owns it. */
+export function poolAccountName(account: Pick<PoolAccount, "label" | "contributor">): string | null {
+  return account.label ?? account.contributor ?? null;
+}
+
+/** The subscriptions the caller owns, disabled ones included, each with its pool standing. */
+export const myAccountsQuery = queryOptions({
+  queryKey: ["my-accounts"],
+  queryFn: ({ signal }) => unwrap(client.GET("/api/me/accounts", { signal })),
+  refetchInterval: 60_000,
+});

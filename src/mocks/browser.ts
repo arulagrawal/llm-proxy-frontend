@@ -40,16 +40,32 @@ let poolAccounts: Schemas["PoolAccount"][] = [
   { key: "6f1c2a9e0b3d", id: "claude-mine", label: "me@example.com", provider: "claude", contributor: "You",
     mine: true, manageable: true, caps: { shared5hCapPct: 75, sharedWeeklyCapPct: 25, perUser5hCapPct: null },
     isFallback: false, metered: true, fiveHour: poolWindow(0.82, 0.41, 0, 2.4), weekly: poolWindow(0.37, 0.12, 0, 80),
-    reportsWeekly: true, status: "available", sessions: 2 },
+    reportsWeekly: true, status: "available", sessions: 2, mySessions: 2 },
   { key: "0d9e4b7a5c21", id: "codex-friend", label: "friend@example.com", provider: "chatgpt", contributor: "A Friend",
     mine: false, manageable: false, caps: { shared5hCapPct: 60, sharedWeeklyCapPct: 25, perUser5hCapPct: 20 },
     isFallback: false, metered: true, fiveHour: poolWindow(0.31, 0.18, 0.06, 0.7), weekly: poolWindow(0.22, 0.26, 0.04, 120),
-    reportsWeekly: true, status: "owner-only", sessions: 1 },
+    reportsWeekly: true, status: "owner-only", sessions: 1, mySessions: 0 },
   { key: "93ab1e07f4c8", id: "openrouter", label: "openrouter", provider: "openrouter", contributor: null,
     mine: false, manageable: false, caps: { shared5hCapPct: 75, sharedWeeklyCapPct: 25, perUser5hCapPct: null },
     isFallback: true, metered: false, fiveHour: unknownWindow, weekly: unknownWindow, reportsWeekly: false,
-    status: "fallback", sessions: 0 },
+    status: "fallback", sessions: 0, mySessions: 0 },
 ];
+// The ids of the signed-in user's own accounts that they switched off.
+const disabledOwn = new Set<string>();
+const myAccount = (account: Schemas["PoolAccount"]): Schemas["MyAccount"] => {
+  const disabled = disabledOwn.has(account.id ?? "");
+  return {
+    id: account.id ?? "",
+    provider: account.provider,
+    label: account.label ?? null,
+    email: account.label ?? null,
+    disabled,
+    status: disabled ? "disabled" : "active",
+    lastError: null,
+    lastRefreshedAt: new Date().toISOString(),
+    pool: account,
+  };
+};
 let tokens: Schemas["Token"][] = [
   {
     id: crypto.randomUUID(),
@@ -733,7 +749,9 @@ function usage(from: Date, to: Date): Schemas["Usage"] {
         const tokensTotal = requests * (900 + i * 700);
         // About $3 per million input-ish tokens and $15 per million output, blended per model.
         const costUSD = Math.round(tokensTotal * [9e-6, 4e-6, 2e-6][i]! * 1e6) / 1e6;
-        points.push({ at: new Date(at).toISOString(), model, requests, tokensTotal, costUSD });
+        // Most of it served by the caller's own account; every third bucket borrowed from the pool.
+        const source = Math.round(at / step) % 3 === 0 ? "pool" : "own";
+        points.push({ at: new Date(at).toISOString(), model, source, requests, tokensTotal, costUSD });
       }
     });
   }
@@ -745,6 +763,15 @@ function usage(from: Date, to: Date): Schemas["Usage"] {
       requests: points.reduce((sum, p) => sum + p.requests, 0),
       tokensTotal: points.reduce((sum, p) => sum + p.tokensTotal, 0),
       cost: costSummary(points.reduce((sum, p) => sum + (p.costUSD ?? 0), 0)),
+      bySource: (["own", "pool"] as const).map((source) => {
+        const part = points.filter((p) => p.source === source);
+        return {
+          source,
+          requests: part.reduce((sum, p) => sum + p.requests, 0),
+          tokensTotal: part.reduce((sum, p) => sum + p.tokensTotal, 0),
+          cost: costSummary(part.reduce((sum, p) => sum + (p.costUSD ?? 0), 0)),
+        };
+      }),
     },
     points,
   };
@@ -829,6 +856,60 @@ const handlers = [
     tokens = tokens.map((t) => (t.id === scoped.id ? scoped : t));
     return response(200).json(scoped);
   }),
+  http.get("/api/me/accounts", ({ response }) =>
+    me === null
+      ? response.untyped(unauthenticated())
+      : response(200).json({ accounts: poolAccounts.filter((a) => a.mine).map(myAccount) }),
+  ),
+  http.post("/api/me/accounts/login/start", async ({ request, response }) => {
+    const { provider } = await request.json();
+    const sessionId = crypto.randomUUID();
+    const expiresAt = Date.now() + LOGIN_LIFETIME_MS;
+    loginSessions.set(sessionId, { provider, expiresAt });
+    return response(201).json({
+      sessionId,
+      authURL: `https://auth.example.com/${provider}/authorize?client_id=example&state=${sessionId}`,
+      expiresAt: new Date(expiresAt).toISOString(),
+    });
+  }),
+  http.post("/api/me/accounts/login/complete", async ({ request, response }) => {
+    const { sessionId, callbackURL } = await request.json();
+    const session = loginSessions.get(sessionId);
+    loginSessions.delete(sessionId);
+    if (session === undefined || session.expiresAt < Date.now()) {
+      return response(410).json({ code: "login_expired", message: "" });
+    }
+    if (!callbackURL.includes("code=")) return response(422).json({ code: "login_failed", message: "" });
+    // A subscription another user already holds is refused, as the backend does.
+    if (callbackURL.includes("taken")) return response(409).json({ code: "account_exists", message: "" });
+    const n = poolAccounts.length + 1;
+    const id = `${session.provider}-own${n}@example.com`;
+    poolAccounts = [
+      ...poolAccounts,
+      { ...poolAccounts[0]!, key: crypto.randomUUID().slice(0, 12), id, label: `own${n}@example.com`, provider: session.provider,
+        sessions: 0, mySessions: 0, fiveHour: poolWindow(0, 0, 0, 5), weekly: poolWindow(0, 0, 0, 160) },
+    ];
+    return response(201).json({
+      id, provider: session.provider, label: `own${n}`, email: `own${n}@example.com`, status: "active", disabled: false,
+      priority: 0, proxy: { mode: "inherit" }, lastError: null, lastRefreshedAt: new Date().toISOString(), quota: [],
+    });
+  }),
+  http.patch("/api/me/accounts/{accountId}", async ({ params, request, response }) => {
+    const { disabled } = await request.json();
+    const account = poolAccounts.find((a) => a.mine && a.id === params.accountId);
+    if (account === undefined) return response.untyped(HttpResponse.json({ code: "not_found", message: "" }, { status: 404 }));
+    if (disabled) disabledOwn.add(account.id ?? "");
+    else disabledOwn.delete(account.id ?? "");
+    return response(200).json({
+      id: account.id ?? "", provider: account.provider, label: account.label ?? "", email: account.label ?? null,
+      status: disabled ? "disabled" : "active", disabled, priority: 0, proxy: { mode: "inherit" }, lastError: null,
+      lastRefreshedAt: new Date().toISOString(), quota: [],
+    });
+  }),
+  http.delete("/api/me/accounts/{accountId}", ({ params }) => {
+    poolAccounts = poolAccounts.filter((a) => !(a.mine && a.id === params.accountId));
+    return new HttpResponse(null, { status: 204 });
+  }),
   http.get("/api/pool/quota", ({ response }) =>
     me === null
       ? response.untyped(unauthenticated())
@@ -872,8 +953,11 @@ const handlers = [
     const all = usage(from, to);
     if (costsVisibleToMe()) return response(200).json(all);
     // As the backend: tokens and requests alone.
-    const { cost: _cost, ...totals } = all.totals;
-    return response(200).json({ ...all, totals, points: all.points.map(({ costUSD: _costUSD, ...point }) => point) });
+    const { cost: _cost, bySource, ...totals } = all.totals;
+    return response(200).json({
+      ...all,
+      totals: { ...totals, ...(bySource === undefined ? {} : { bySource: bySource.map(({ cost: _c, ...part }) => part) }) },
+      points: all.points.map(({ costUSD: _costUSD, ...point }) => point) });
   }),
   http.get("/api/me/limits", ({ response }) => {
     if (me === null) return response.untyped(unauthenticated());

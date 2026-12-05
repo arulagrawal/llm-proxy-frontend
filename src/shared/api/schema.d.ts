@@ -171,6 +171,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The subscription accounts the caller owns, disabled ones included. */
+        get: operations["listMyAccounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/accounts/login/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Begin adding a Claude or Codex subscription as the caller's own account. */
+        post: operations["startMyAccountLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/accounts/login/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finish the sign-in; the account is added, owned by the caller, and joins the pool. */
+        post: operations["completeMyAccountLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/accounts/{accountId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove an account the caller owns, from memory and from storage. */
+        delete: operations["removeMyAccount"];
+        options?: never;
+        head?: never;
+        /** Enable or disable an account the caller owns. */
+        patch: operations["updateMyAccount"];
+        trace?: never;
+    };
     "/api/pool/accounts/{accountId}": {
         parameters: {
             query?: never;
@@ -822,6 +891,30 @@ export interface components {
             status: components["schemas"]["PoolStatus"];
             /** @description Live client sessions pinned to the account. */
             sessions: number;
+            /** @description How many of the caller's own live sessions are pinned to the account: where their next requests go while it has room. */
+            mySessions: number;
+        };
+        /** @description The vendor's side of an account the caller owns, with the pool's. */
+        MyAccount: {
+            id: string;
+            /** @description Policy-facing provider name. */
+            provider: string;
+            label?: string | null;
+            email?: string | null;
+            disabled: boolean;
+            /**
+             * @example active
+             * @example error
+             * @example disabled
+             */
+            status: string;
+            lastError?: string | null;
+            /** Format: date-time */
+            lastRefreshedAt?: string | null;
+            pool: components["schemas"]["PoolAccount"];
+        };
+        MyAccounts: {
+            accounts: components["schemas"]["MyAccount"][];
         };
         PoolOverview: {
             accounts: components["schemas"]["PoolAccount"][];
@@ -867,6 +960,13 @@ export interface components {
                 /** @description Every token spent, including tokens of failed or retried attempts. */
                 tokensTotal: number;
                 cost?: components["schemas"]["CostSummary"];
+                /** @description The totals split by whose vendor account served the requests, in the order `own`, `pool`, `other`; a source that served nothing is absent. `cost` is present only while `Config.costsVisible` is true, as in `totals`. */
+                bySource?: {
+                    source: components["schemas"]["UsageSource"];
+                    requests: number;
+                    tokensTotal: number;
+                    cost?: components["schemas"]["CostSummary"];
+                }[];
             };
             points: {
                 /**
@@ -875,6 +975,7 @@ export interface components {
                  */
                 at: string;
                 model: string;
+                source: components["schemas"]["UsageSource"];
                 /** @description Served requests in this bucket, as in `totals.requests`. */
                 requests: number;
                 tokensTotal: number;
@@ -885,6 +986,11 @@ export interface components {
                 costUSD?: number;
             }[];
         };
+        /**
+         * @description Whose vendor account served the requests, by the account's current owner: `own` is an account the caller owns, `pool` one another user owns that the caller borrowed, `other` no owned account (none served the request, or it has since been removed or has no owner). A point exists per bucket, model and source.
+         * @enum {string}
+         */
+        UsageSource: "own" | "pool" | "other";
         /** @description What the tokens would have cost at the vendor's list prices, in US dollars: an estimate of work done, not a bill. Each request is priced when it is served, at the prices in force then, so a later price change does not rewrite history. */
         CostSummary: {
             /**
@@ -1735,6 +1841,187 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PoolOverview"];
+                };
+            };
+        };
+    };
+    listMyAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ordered by provider, then label. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyAccounts"];
+                };
+            };
+        };
+    };
+    startMyAccountLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderLoginStartRequest"];
+            };
+        };
+        responses: {
+            /** @description A pending login. The caller opens `authURL` in their own browser, completes the vendor sign-in, and pastes the URL they land on into `complete` before `expiresAt`. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderLoginSession"];
+                };
+            };
+            /** @description `login_busy` — too many vendor logins are pending; finish or abandon one and retry. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `unsupported_provider` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    completeMyAccountLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderLoginCompleteRequest"];
+            };
+        };
+        responses: {
+            /** @description The account was added and is routable. Signing in again with a subscription the caller already added refreshes its credentials. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderAccount"];
+                };
+            };
+            /** @description `account_exists` — another user already added this subscription. Nothing was changed. (`login_busy` is not returned here.) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `login_expired` — the session timed out or was already used. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `login_failed` — the vendor rejected the callback. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    removeMyAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A vendor account id. Not a UUID — the upstream credential identifier. */
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `not_found` — no such account, or the caller does not own it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateMyAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A vendor account id. Not a UUID — the upstream credential identifier. */
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    disabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderAccount"];
+                };
+            };
+            /** @description `not_found` — no such account, or the caller does not own it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };

@@ -328,9 +328,9 @@ describe("usage", () => {
       to: "2026-09-23T10:00:00Z",
       totals: { ...fixtures.usage().totals, requests: 5, tokensTotal: 1234 },
       points: [
-        { at: "2026-09-23T07:00:00Z", model: "claude-sonnet-5", requests: 1, tokensTotal: 100, costUSD: 0.01 },
-        { at: "2026-09-23T09:00:00Z", model: "claude-sonnet-5", requests: 2, tokensTotal: 900, costUSD: 0.09 },
-        { at: "2026-09-23T08:00:00Z", model: "gpt-6", requests: 2, tokensTotal: 234, costUSD: 0.0012 },
+        { at: "2026-09-23T07:00:00Z", model: "claude-sonnet-5", source: "own", requests: 1, tokensTotal: 100, costUSD: 0.01 },
+        { at: "2026-09-23T09:00:00Z", model: "claude-sonnet-5", source: "own", requests: 2, tokensTotal: 900, costUSD: 0.09 },
+        { at: "2026-09-23T08:00:00Z", model: "gpt-6", source: "own", requests: 2, tokensTotal: 234, costUSD: 0.0012 },
       ],
     });
     cabinet([], usage);
@@ -366,6 +366,49 @@ describe("usage", () => {
   });
 });
 
+describe("usage by source", () => {
+  const usage = fixtures.usage({
+    from: "2026-09-23T07:00:00Z",
+    to: "2026-09-23T10:00:00Z",
+    totals: {
+      requests: 5,
+      tokensTotal: 1000,
+      bySource: [
+        { source: "own", requests: 3, tokensTotal: 700 },
+        { source: "pool", requests: 2, tokensTotal: 300 },
+      ],
+    },
+    points: [
+      { at: "2026-09-23T07:00:00Z", model: "claude-sonnet-5", source: "own", requests: 3, tokensTotal: 700 },
+      { at: "2026-09-23T08:00:00Z", model: "gpt-6", source: "pool", requests: 2, tokensTotal: 300 },
+    ],
+  });
+
+  it("splits the period into own and borrowed use and narrows the table to one source", async () => {
+    cabinet([], usage);
+    renderApp("/");
+
+    const split = await screen.findByLabelText(en["usage.source.split"]);
+    expect(within(split).getByText(en["usage.source.own"])).toBeInTheDocument();
+    expect(within(split).getByText("700", { exact: false })).toBeInTheDocument();
+    expect(within(split).getByText("300", { exact: false })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "claude-sonnet-5" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "gpt-6" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: en["usage.source.pool"] }));
+    expect(screen.queryByRole("cell", { name: "claude-sonnet-5" })).not.toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "gpt-6" })).toBeInTheDocument();
+    expect(screen.queryByLabelText(en["usage.source.split"])).not.toBeInTheDocument();
+  });
+
+  it("offers no filter when only one source served the period", async () => {
+    cabinet([], { ...usage, totals: { ...usage.totals, bySource: [{ source: "own", requests: 5, tokensTotal: 1000 }] } });
+    renderApp("/");
+    await screen.findByRole("cell", { name: "claude-sonnet-5" });
+    expect(screen.queryByRole("button", { name: en["usage.source.pool"] })).not.toBeInTheDocument();
+  });
+});
+
 describe("costs hidden from users", () => {
   // What the server answers while costs are hidden: no dollars anywhere.
   const tokensOnly = fixtures.usage({
@@ -373,8 +416,8 @@ describe("costs hidden from users", () => {
     to: "2026-09-23T09:00:00Z",
     totals: { requests: 3, tokensTotal: 1000 },
     points: [
-      { at: "2026-09-23T07:00:00Z", model: "claude-sonnet-5", requests: 1, tokensTotal: 100 },
-      { at: "2026-09-23T08:00:00Z", model: "claude-sonnet-5", requests: 2, tokensTotal: 900 },
+      { at: "2026-09-23T07:00:00Z", model: "claude-sonnet-5", source: "own", requests: 1, tokensTotal: 100 },
+      { at: "2026-09-23T08:00:00Z", model: "claude-sonnet-5", source: "own", requests: 2, tokensTotal: 900 },
     ],
   });
   const liveWindow = {
@@ -457,8 +500,8 @@ describe("usage in dollars", () => {
       to: "2026-09-23T09:00:00Z",
       totals: { requests: 3, tokensTotal: 1000, cost: summary },
       points: [
-        { at: "2026-09-23T07:00:00Z", model: "claude-sonnet-5", requests: 1, tokensTotal: 100, costUSD: 1.5 },
-        { at: "2026-09-23T08:00:00Z", model: "claude-sonnet-5", requests: 2, tokensTotal: 900, costUSD: 2.62 },
+        { at: "2026-09-23T07:00:00Z", model: "claude-sonnet-5", source: "own", requests: 1, tokensTotal: 100, costUSD: 1.5 },
+        { at: "2026-09-23T08:00:00Z", model: "claude-sonnet-5", source: "own", requests: 2, tokensTotal: 900, costUSD: 2.62 },
       ],
     });
 

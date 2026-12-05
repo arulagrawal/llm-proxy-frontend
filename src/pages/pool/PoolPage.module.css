@@ -92,3 +92,40 @@
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
 }
+
+.section {
+  margin-top: 2rem;
+}
+
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.pinned {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+
+.pinnedTitle {
+  margin: 0 0 0.25rem;
+  font-size: 0.95rem;
+}
+
+.pinnedList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pinnedHere {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--accent);
+}

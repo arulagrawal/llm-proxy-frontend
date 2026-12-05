@@ -20,6 +20,7 @@ export const server = setupServer(
   http.get("/api/me/models", ({ response }) =>
     response(200).json({ providers: [{ name: "claude", models: ["claude-sonnet-5"] }] }),
   ),
+  http.get("/api/me/accounts", ({ response }) => response(200).json({ accounts: [] })),
   http.get("/api/me/limits", ({ response }) => response(200).json(fixtures.myLimits())),
   http.get("/api/admin/config", ({ response }) => response(200).json({ costsVisible: false, maskUnknownErrors: true })),
   http.get("/api/admin/settings", ({ response }) => response(200).json({
@@ -113,6 +114,20 @@ export const fixtures = {
     reportsWeekly: true,
     status: "available",
     sessions: 0,
+    mySessions: 0,
+    ...overrides,
+  }),
+  /** An account the viewer owns, as "My accounts" lists it, with its pool standing. */
+  myAccount: (pool: Schemas["PoolAccount"], overrides: Partial<Schemas["MyAccount"]> = {}): Schemas["MyAccount"] => ({
+    id: pool.id ?? "claude-mine",
+    provider: pool.provider,
+    label: pool.label ?? null,
+    email: "mine@example.com",
+    disabled: false,
+    status: "active",
+    lastError: null,
+    lastRefreshedAt: "2026-09-22T11:00:00Z",
+    pool,
     ...overrides,
   }),
   poolOverview: (overrides: Partial<Schemas["PoolOverview"]> = {}): Schemas["PoolOverview"] => ({

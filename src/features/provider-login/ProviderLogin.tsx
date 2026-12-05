@@ -7,6 +7,7 @@ import {
   type LoginProvider,
   type ProviderAccount,
 } from "../../entities/provider/providers";
+import { myAccountsQuery, poolQuery } from "../../entities/pool/pool";
 import { ApiError, client, unwrap } from "../../shared/api/client";
 import type { components } from "../../shared/api/schema";
 import { useErrorMessage, useLang, useT, type MessageKey } from "../../shared/i18n";
@@ -27,21 +28,38 @@ const COMPAT = "openai-compatible";
  * OpenAI-compatible drawer with an empty form.
  */
 export function AddProviderAccount({ onCompat }: { onCompat: () => void }) {
+  return <AddAccount onCompat={onCompat} />;
+}
+
+/**
+ * The same wizard for a user's own subscription ("My accounts"): it signs the
+ * vendor account in under the caller, without the OpenAI-compatible choice
+ * (that stays an administrator's).
+ */
+export function AddOwnAccount() {
+  return <AddAccount />;
+}
+
+function AddAccount({ onCompat }: { onCompat?: (() => void) | undefined }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <>
       <Button variant="primary" onClick={() => setOpen(true)}>
-        {t("providerLogin.open")}
+        {t(onCompat === undefined ? "providerLogin.openOwn" : "providerLogin.open")}
       </Button>
       {/* Mounted only while open: closing drops the sign-in link with the wizard's state. */}
       {open && (
         <Wizard
           onClose={() => setOpen(false)}
-          onCompat={() => {
-            setOpen(false);
-            onCompat();
-          }}
+          onCompat={
+            onCompat === undefined
+              ? undefined
+              : () => {
+                  setOpen(false);
+                  onCompat();
+                }
+          }
         />
       )}
     </>
@@ -60,7 +78,9 @@ function useRemaining(expiresAt: string | undefined): number {
   return expiresAt === undefined ? 0 : Math.max(0, Date.parse(expiresAt) - now);
 }
 
-function Wizard({ onClose, onCompat }: { onClose: () => void; onCompat: () => void }) {
+/** `onCompat` is the administrator's way out to the compatible-provider drawer; without it the wizard is the user's own. */
+function Wizard({ onClose, onCompat }: { onClose: () => void; onCompat?: (() => void) | undefined }) {
+  const own = onCompat === undefined;
   const t = useT();
   const [lang] = useLang();
   const errorMessage = useErrorMessage();
@@ -82,12 +102,25 @@ function Wizard({ onClose, onCompat }: { onClose: () => void; onCompat: () => vo
   // each mutation is reset once its result is taken, and gcTime 0 drops what
   // is left the moment the wizard closes.
   const start = useMutation({
-    mutationFn: (body: StartRequest) => unwrap(client.POST("/api/admin/providers/login/start", { body })),
+    mutationFn: (body: StartRequest) => unwrap(
+        own
+          ? client.POST("/api/me/accounts/login/start", { body })
+          : client.POST("/api/admin/providers/login/start", { body }),
+      ),
     gcTime: 0,
   });
   const complete = useMutation({
-    mutationFn: (body: CompleteRequest) => unwrap(client.POST("/api/admin/providers/login/complete", { body })),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: providerAccountsQuery.queryKey }),
+    mutationFn: (body: CompleteRequest) => unwrap(
+        own
+          ? client.POST("/api/me/accounts/login/complete", { body })
+          : client.POST("/api/admin/providers/login/complete", { body }),
+      ),
+    onSuccess: () =>
+      void Promise.all(
+        [providerAccountsQuery, poolQuery, myAccountsQuery].map((query) =>
+          queryClient.invalidateQueries({ queryKey: query.queryKey }),
+        ),
+      ),
     gcTime: 0,
   });
 
@@ -176,7 +209,7 @@ function Wizard({ onClose, onCompat }: { onClose: () => void; onCompat: () => vo
           className={styles.form}
           onSubmit={(event) => {
             event.preventDefault();
-            if (provider === COMPAT) onCompat();
+            if (provider === COMPAT) onCompat?.();
             else getLink(provider);
           }}
         >
@@ -186,7 +219,7 @@ function Wizard({ onClose, onCompat }: { onClose: () => void; onCompat: () => vo
             autoFocus
             options={[
               ...LOGIN_PROVIDERS.map((value) => ({ value, label: value })),
-              { value: COMPAT, label: t("providerLogin.compat") },
+              ...(own ? [] : [{ value: COMPAT, label: t("providerLogin.compat") }]),
             ]}
             onChange={(event) => setProvider(event.target.value as LoginProvider | typeof COMPAT)}
           />
